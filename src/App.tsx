@@ -315,22 +315,40 @@ function typeLabel(type: TransactionType) {
   return T.transfer
 }
 
+// Expenses and cash receipts can store USD and LRD in separate payment fields.
+function paymentAmounts(row: Transaction) {
+  if ((row.type === 'expense' || row.type === 'cash_in') && (row.from_currency === 'USD' || row.to_currency === 'LRD')) {
+    return {
+      usd: row.from_currency === 'USD' ? Number(row.from_amount) || 0 : 0,
+      lrd: row.to_currency === 'LRD' ? Number(row.to_amount) || 0 : 0,
+    }
+  }
+  return {
+    usd: row.currency === 'USD' ? Number(row.amount) || 0 : 0,
+    lrd: row.currency === 'LRD' ? Number(row.amount) || 0 : 0,
+  }
+}
+
 function amountText(item: Transaction) {
   if (item.type === 'exchange') {
     return `${item.from_currency ?? ''} ${money(item.from_amount)} -> ${item.to_currency ?? ''} ${money(item.to_amount)}`
   }
   const sign = item.type === 'cash_in' ? '+' : '-'
-  return `${sign}${item.currency} ${money(item.amount)}`
+  const { usd, lrd } = paymentAmounts(item)
+  const parts = [usd ? `${sign}USD ${money(usd)}` : '', lrd ? `${sign}LRD ${money(lrd)}` : ''].filter(Boolean)
+  return parts.join(' / ') || `${sign}${item.currency} ${money(item.amount)}`
 }
 
 function addFlow(row: Transaction, target: { inUsd: number; outUsd: number; inLrd: number; outLrd: number }) {
   if (row.type === 'cash_in') {
-    if (row.currency === 'USD') target.inUsd += Number(row.amount) || 0
-    if (row.currency === 'LRD') target.inLrd += Number(row.amount) || 0
+    const { usd, lrd } = paymentAmounts(row)
+    target.inUsd += usd
+    target.inLrd += lrd
   }
   if (row.type === 'expense' || row.type === 'transfer') {
-    if (row.currency === 'USD') target.outUsd += Number(row.amount) || 0
-    if (row.currency === 'LRD') target.outLrd += Number(row.amount) || 0
+    const { usd, lrd } = paymentAmounts(row)
+    target.outUsd += usd
+    target.outLrd += lrd
   }
   if (row.type === 'expense') {
     target.inUsd += Number(row.change_usd) || 0
@@ -368,12 +386,14 @@ function blankSummary(): DaySummary {
 
 function addToSummary(total: DaySummary, row: Transaction) {
   if (row.type === 'cash_in') {
-    if (row.currency === 'USD') total.inUsd += Number(row.amount) || 0
-    if (row.currency === 'LRD') total.inLrd += Number(row.amount) || 0
+    const { usd, lrd } = paymentAmounts(row)
+    total.inUsd += usd
+    total.inLrd += lrd
   }
   if (row.type === 'expense' || row.type === 'transfer') {
-    if (row.currency === 'USD') total.outUsd += Number(row.amount) || 0
-    if (row.currency === 'LRD') total.outLrd += Number(row.amount) || 0
+    const { usd, lrd } = paymentAmounts(row)
+    total.outUsd += usd
+    total.outLrd += lrd
   }
   if (row.type === 'expense') {
     total.inUsd += Number(row.change_usd) || 0
@@ -734,8 +754,9 @@ function App() {
       .reduce((totals, row) => {
         const isTransferIncome = Boolean(row.transfer_from_user_id) || row.category === '\u7ecf\u7406\u8f6c\u5165'
         const target = isTransferIncome ? totals.transfer : totals.income
-        if (row.currency === 'USD') target.usd += Number(row.amount) || 0
-        if (row.currency === 'LRD') target.lrd += Number(row.amount) || 0
+        const { usd, lrd } = paymentAmounts(row)
+        target.usd += usd
+        target.lrd += lrd
         return totals
       }, {
         income: { usd: 0, lrd: 0 },
@@ -747,8 +768,9 @@ function App() {
     return filtered.reduce((totals, row) => {
       if (row.type !== 'expense' && row.type !== 'transfer') return totals
       const target = row.type === 'expense' ? totals.expense : totals.transfer
-      if (row.currency === 'USD') target.usd += Number(row.amount) || 0
-      if (row.currency === 'LRD') target.lrd += Number(row.amount) || 0
+      const { usd, lrd } = paymentAmounts(row)
+      target.usd += usd
+      target.lrd += lrd
       return totals
     }, {
       expense: { usd: 0, lrd: 0 },
@@ -774,8 +796,9 @@ function App() {
       .filter((row) => row.type === 'expense' || row.type === 'cash_in' || row.type === 'transfer')
       .forEach((row) => {
         const item = map.get(row.category) ?? { category: row.category, usd: 0, lrd: 0, count: 0 }
-        if (row.currency === 'USD') item.usd += Number(row.amount) || 0
-        if (row.currency === 'LRD') item.lrd += Number(row.amount) || 0
+        const { usd, lrd } = paymentAmounts(row)
+        item.usd += usd
+        item.lrd += lrd
         item.count += 1
         map.set(row.category, item)
       })
@@ -789,8 +812,9 @@ function App() {
       .forEach((row) => {
         const category = row.type === 'transfer' ? T.internalTransfer : row.category.trim() || T.other
         const item = map.get(category) ?? { category, usd: 0, lrd: 0, count: 0 }
-        if (row.currency === 'USD') item.usd += Number(row.amount) || 0
-        if (row.currency === 'LRD') item.lrd += Number(row.amount) || 0
+        const { usd, lrd } = paymentAmounts(row)
+        item.usd += usd
+        item.lrd += lrd
         item.count += 1
         map.set(category, item)
       })
@@ -806,8 +830,9 @@ function App() {
       .forEach((row) => {
         const area = row.area || '\u672a\u586b\u5199'
         const item = map.get(area) ?? { area, usd: 0, lrd: 0, count: 0 }
-        if (row.currency === 'USD') item.usd += Number(row.amount) || 0
-        if (row.currency === 'LRD') item.lrd += Number(row.amount) || 0
+        const { usd, lrd } = paymentAmounts(row)
+        item.usd += usd
+        item.lrd += lrd
         item.count += 1
         map.set(area, item)
       })
